@@ -1,0 +1,145 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Transform: AWS::Serverless-2016-10-31
+Description: >
+  AWS SAM Template for AI-Driven Predictive Customer Satisfaction and Personalized Recommendations.
+  University Course Project Architecture: API Gateway, Lambda (FastAPI + Mangum), S3 Event Processor, DynamoDB, S3, Bedrock, Comprehend.
+
+Globals:
+  Function:
+    Timeout: 30
+    MemorySize: 512
+    Runtime: python3.11
+    Environment:
+      Variables:
+        S3_BUCKET_NAME: !Ref CustomerReviewsS3Bucket
+        DYNAMODB_TABLE_NAME: !Ref CustomerReviewsDynamoDBTable
+        BEDROCK_MODEL_ID: "anthropic.claude-3-haiku-20240307-v1:0"
+        APP_MODE: "aws"
+
+Resources:
+  # ------------------------------------------------------------
+  # 1. Amazon S3 Bucket for Ingested Raw Reviews
+  # ------------------------------------------------------------
+  CustomerReviewsS3Bucket:
+    Type: AWS::S3::Bucket
+    Properties:
+      BucketName: !Sub "customer-reviews-storage-${AWS::AccountId}-${AWS::Region}"
+      CorsConfiguration:
+        CorsRules:
+          - AllowedHeaders: ['*']
+            AllowedMethods: [GET, PUT, POST, DELETE, HEAD]
+            AllowedOrigins: ['*']
+            MaxAge: 3000
+
+  # ------------------------------------------------------------
+  # 2. Amazon DynamoDB Table for Review Records
+  # ------------------------------------------------------------
+  CustomerReviewsDynamoDBTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      TableName: CustomerReviews
+      AttributeDefinitions:
+        - AttributeName: review_id
+          AttributeType: S
+        - AttributeName: sentiment
+          AttributeType: S
+        - AttributeName: created_at
+          AttributeType: S
+      KeySchema:
+        - AttributeName: review_id
+          KeyType: HASH
+      GlobalSecondaryIndexes:
+        - IndexName: SentimentIndex
+          KeySchema:
+            - AttributeName: sentiment
+              KeyType: HASH
+            - AttributeName: created_at
+              KeyType: RANGE
+          Projection:
+            ProjectionType: ALL
+      BillingMode: PAY_PER_REQUEST
+
+  # ------------------------------------------------------------
+  # 3. AWS Lambda Function - Core Web API (FastAPI + Mangum)
+  # ------------------------------------------------------------
+  FastAPILambdaFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: ../
+      Handler: lambda.handler.handler
+      Description: Core FastAPI backend servicing AI Customer Satisfaction APIs through API Gateway
+      Policies:
+        - S3CrudPolicy:
+            BucketName: !Ref CustomerReviewsS3Bucket
+        - DynamoDBCrudPolicy:
+            TableName: !Ref CustomerReviewsDynamoDBTable
+        - Statement:
+            - Effect: Allow
+              Action:
+                - bedrock:InvokeModel
+                - bedrock:InvokeModelWithResponseStream
+              Resource: "*"
+            - Effect: Allow
+              Action:
+                - comprehend:DetectSentiment
+                - comprehend:BatchDetectSentiment
+                - comprehend:DetectKeyPhrases
+                - comprehend:DetectEntities
+              Resource: "*"
+      Events:
+        ApiGatewayProxy:
+          Type: Api
+          Properties:
+            Path: /{proxy+}
+            Method: ANY
+        ApiGatewayRoot:
+          Type: Api
+          Properties:
+            Path: /
+            Method: ANY
+
+  # ------------------------------------------------------------
+  # 4. AWS Lambda Function - S3 Upload Trigger Processor
+  # ------------------------------------------------------------
+  S3ProcessorLambdaFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: ../
+      Handler: lambda.s3_processor.handler
+      Description: Event-driven S3 file processor for automatic review ingestion and Comprehend analysis
+      Policies:
+        - S3ReadPolicy:
+            BucketName: !Ref CustomerReviewsS3Bucket
+        - DynamoDBCrudPolicy:
+            TableName: !Ref CustomerReviewsDynamoDBTable
+        - Statement:
+            - Effect: Allow
+              Action:
+                - comprehend:DetectSentiment
+                - comprehend:BatchDetectSentiment
+                - comprehend:DetectKeyPhrases
+              Resource: "*"
+      Events:
+        S3UploadEvent:
+          Type: S3
+          Properties:
+            Bucket: !Ref CustomerReviewsS3Bucket
+            Events: s3:ObjectCreated:*
+            Filter:
+              S3Key:
+                Rules:
+                  - Name: prefix
+                    Value: uploads/
+
+Outputs:
+  ApiGatewayEndpoint:
+    Description: "API Gateway HTTP Invocation Endpoint URL"
+    Value: !Sub "https://${ServerlessRestApi}.execute-api.${AWS::Region}.amazonaws.com/Prod/"
+  
+  S3BucketName:
+    Description: "Amazon S3 Raw Reviews Storage Bucket"
+    Value: !Ref CustomerReviewsS3Bucket
+
+  DynamoDBTableName:
+    Description: "Amazon DynamoDB Table Name"
+    Value: !Ref CustomerReviewsDynamoDBTable

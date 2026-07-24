@@ -1,0 +1,33 @@
+# Environment variables & secrets
+.env
+*.env
+backend/.env
+
+# Dependencies
+node_modules/
+frontend/node_modules/
+
+# Python cache & virtual environments
+__pycache__/
+*.pyc
+*.pyo
+*.pyd
+.venv/
+venv/
+ENV/
+env/
+
+# IDE & OS files
+.DS_Store
+.vscode/
+.idea/
+*.swp
+*.swo
+
+# Build & logs
+dist/
+build/
+*.log
+scratch/
+.system_generated/
+data/uploads/
